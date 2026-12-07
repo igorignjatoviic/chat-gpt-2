@@ -1,95 +1,84 @@
 import torch
+import torch.nn as nn
+import torch.nn.functional as f
 from torch import Tensor
+from torch.nn.functional import dropout
 
-from bigram import BigramLanguageModel
-
-FILE_NAME = 'data/tiny_shakespeare.txt'
-BATCH_SIZE = 32 # num of independent sequences processed parallel
-BLOCK_SIZE = 8 # max length of context for prediction
+N_EMBD = 32
+BLOCK_SIZE = 8
 DEVICE = 'cuda' if torch.cuda.is_available() else 'cpu'
 
-torch.manual_seed(1337)
 
+class Head(nn.Module):
 
-def get_input_info(file_name: str) -> tuple[list[str], int]:
-    with open(file_name, 'r', encoding='utf-8') as f:
-        text = f.read()
+    def __init__(self, head_size: int) -> None:
+        super().__init__()
+        self.key = nn.Linear(N_EMBD, head_size, bias=False)
+        self.query = nn.Linear(N_EMBD, head_size, bias=False)
+        self.value = nn.Linear(N_EMBD, head_size, bias=False)
+        self.register_buffer('tril', torch.tril(torch.ones(BLOCK_SIZE, BLOCK_SIZE)))
 
-    chars = sorted(list(set(text)))
+        self.dropout = nn.Dropout(dropout)
 
-    return chars, len(chars), text
+    def forward(self, x: Tensor):
+        b, t, c = x.shape
+        k = self.key(x)
+        q = self.query(x)
 
+        # scaled dot-product attention
+        wei = q @ k.transpose(-2, -1) * k.shape[-1]**-0.5
+        wei = wei.masked_fill(self.tril[:t, :t] == 0, float('-inf'))
+        wei = f.softmax(wei, dim=-1)
+        wei = self.dropout(wei)
 
-def get_encoder(chars: list[str]) -> dict[str, int]:
-    return {ch:i for i, ch in enumerate(chars)}
+        v = self.value(x)
+        out = wei @ v
+        return out
 
+class GPTLanguageModel(nn.Module):
 
-def get_decoder(chars: list[str]) -> dict[int, str]:
-    return {i:ch for i, ch in enumerate(chars)}
+    def __init__(self, vocab_size: int) -> None:
+        super().__init__()
+        self.token_embedding_table = nn.Embedding(vocab_size, N_EMBD)
+        self.position_embedding_table = nn.Embedding(BLOCK_SIZE, N_EMBD)
+        self.lm_head = nn.Linear(N_EMBD, vocab_size)
+        self.sa_head = Head(N_EMBD)
 
+    def forward(self, idx: Tensor, targets: Tensor=None):
+        b, t = idx.shape
 
-def encode(mapper: dict[str, int], s: str) -> list[int]:
-    return [mapper[ch] for ch in s]
+        tok_emb = self.token_embedding_table(idx)
+        pos_emb = self.position_embedding_table(torch.arange(t, device=DEVICE))
+        x = tok_emb + pos_emb
+        x = self.sa_head(x)
+        logits = self.lm_head(x)
 
+        if targets is None:
+            loss = None # in case targets is not initialized there's no loss
+        else:
+            # idx and targets are both b * t
+            b, t, c = logits.shape # size of batch, times(block size), channels(num of distinct chars)
 
-def decode(mapper: dict[int, str], nums: list[int]) -> str:
-    return ''.join([mapper[num] for num in nums])
+            # converting idx matrix into (batch*block) * channels matrix
+            # for more adaptive error calculation
+            logits = logits.view(b * t, c)
+            targets = targets.view(b * t) # turning targets into one-dimensional matrix
+            loss = f.cross_entropy(logits, targets) # negative logarithmic likely loss
 
+        return logits, loss
 
-def get_data(nums: list[int]) -> tuple[Tensor, Tensor]: # returns trained and val data
-    data = torch.tensor(nums, dtype=torch.long)
-    n = int(0.9*len(data))
-    train = torch.tensor(nums[:n], dtype=torch.long)
-    val = torch.tensor(nums[n:], dtype=torch.long)
+    def generate(self, idx: Tensor, max_new_tokens: int) -> Tensor:
+        for _ in range(max_new_tokens):
+            logits, loss = self(idx) # calling forward function on idx
+            # taking every last character
+            # we want to see what comes next after whole sequence
+            logits = logits[:, -1, :]
 
-    return train, val
+            # turning time into probability of appearing of exact char
+            probs = f.softmax(logits, dim=-1)
+            # taking very best probability of every last char
+            idx_next = torch.multinomial(probs, num_samples=1) # (b, 1)
+            # concatenating of biggest probability with idx
+            idx = torch.cat((idx, idx_next), dim=1)
 
-
-def get_batch(data: Tensor) -> tuple[Tensor, Tensor]:
-    ix = torch.randint(len(data) - BLOCK_SIZE, (BATCH_SIZE,))
-    x = torch.stack([data[i:i+BLOCK_SIZE] for i in ix])
-    y = torch.stack([data[i+1:i+BLOCK_SIZE+1] for i in ix])
-    x, y = x.to(DEVICE), y.to(DEVICE)
-
-    return x, y
-
-
-if __name__ == "__main__":
-    # initialization
-    char_arr, size, text = get_input_info(FILE_NAME)
-
-    encoder, decoder = get_encoder(char_arr), get_decoder(char_arr)
-
-    train_data, val_data = get_data(encode(encoder, text[:1000]))
-
-    x, y = get_batch(train_data)
-
-    # Bigram Language Model neural network
-    model = BigramLanguageModel(size)
-    logits, loss = model(x, y)
-
-    # we are expecting loss to be around -ln(1/size)
-    # in out case target loss will be around 4.174
-    # print(loss)
-    # result that we have now is 4.3710
-
-    # print(decode(decoder, model.generate(idx=torch.zeros((1, 1), dtype=torch.long),
-    #                                      max_new_tokens=100)[0].tolist()))
-    # output:
-    # lfJeukRuaRJKXAYtXzfJ:HEPiu--sDioi;ILCo3pHNTmDwJsfheKRxZCFs
-    # lZJ XQc?:s:HEzEnXalEPklcPU cL'DpdLCafBheH
-    # Time: 0.02199530601501465
-    # batch size: 4
-
-    optimizer = torch.optim.AdamW(model.parameters(), lr=1e-3)
-
-    for steps in range(10000):
-        x, y = get_batch(train_data)
-
-        logits, loss = model(x, y)
-        optimizer.zero_grad(set_to_none=True)
-        loss.backward()
-        optimizer.step()
-
-    print(decode(decoder, model.generate(idx=torch.zeros((1, 1), dtype=torch.long),
-                                      max_new_tokens=100)[0].tolist()))
+        return idx
