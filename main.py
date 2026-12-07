@@ -9,6 +9,9 @@ BATCH_SIZE = 32 # num of independent sequences processed parallel
 BLOCK_SIZE = 8 # max length of context for prediction
 DEVICE = 'cuda' if torch.cuda.is_available() else 'cpu'
 LEARNING_RATE = 1e-3
+EVAL_ITERS = 200
+MAX_ITERS = 5000
+EVAL_INTERVAL = 500
 
 torch.manual_seed(1337)
 
@@ -56,13 +59,32 @@ def get_batch(data: Tensor) -> tuple[Tensor, Tensor]:
     return x, y
 
 
+@torch.no_grad()
+def estimate_loss():
+    out = {}
+    model.eval()
+
+    for split, data in [('train', train_data), ('val', val_data)]:
+        losses = torch.zeros(EVAL_ITERS)
+
+        for k in range(EVAL_ITERS):
+            X, Y = get_batch(data)
+            logits, loss = model(X, Y)
+            losses[k] = loss.item()
+
+        out[split] = losses.mean().item()
+
+    model.train()
+    return out
+
+
 def bigram_example():
     # initialization
     char_arr, size, text = get_input_info(FILE_NAME)
 
     encoder, decoder = get_encoder(char_arr), get_decoder(char_arr)
 
-    train_data, val_data = get_data(encode(encoder, text))
+    train_data, val_data = get_data(encode(encoder, text[:1000]))
 
     x, y = get_batch(train_data)
 
@@ -103,14 +125,20 @@ if __name__ == "__main__":
 
     encoder, decoder = get_encoder(char_arr), get_decoder(char_arr)
 
-    train_data, val_data = get_data(encode(encoder, text[:10000]))
+    train_data, val_data = get_data(encode(encoder, text))
 
     x, y = get_batch(train_data)
 
+    # gpt model example
     model = GPTLanguageModel(size)
     optimizer = torch.optim.AdamW(model.parameters(), lr=LEARNING_RATE)
 
-    for steps in range(10000):
+    for iter in range(MAX_ITERS):
+
+        if iter % EVAL_INTERVAL == 0 or iter == MAX_ITERS - 1:
+            losses = estimate_loss()
+            print(f"step {iter}: train loss {losses['train']:.4f}, val loss {losses['val']:.4f}")
+
         x, y = get_batch(train_data)
 
         logits, loss = model(x, y)
@@ -118,8 +146,5 @@ if __name__ == "__main__":
         loss.backward()
         optimizer.step()
 
-        if steps % 500 == 0:
-            print(f"Step: {steps}, Loss: {loss.item():.4f}")
-
-    print(decode(decoder, model.generate(idx=torch.zeros((1, 1), dtype=torch.long),
-                                         max_new_tokens=100)[0].tolist()))
+    print(decode(decoder, model.generate(idx=torch.zeros((1, 1), dtype=torch.long,
+                                            device=DEVICE),max_new_tokens=500)[0].tolist()))
