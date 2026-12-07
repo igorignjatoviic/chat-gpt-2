@@ -2,11 +2,13 @@ import torch
 from torch import Tensor
 
 from bigram import BigramLanguageModel
+from gpt import GPTLanguageModel
 
 FILE_NAME = 'data/tiny_shakespeare.txt'
 BATCH_SIZE = 32 # num of independent sequences processed parallel
 BLOCK_SIZE = 8 # max length of context for prediction
 DEVICE = 'cuda' if torch.cuda.is_available() else 'cpu'
+LEARNING_RATE = 1e-3
 
 torch.manual_seed(1337)
 
@@ -60,7 +62,7 @@ def bigram_example():
 
     encoder, decoder = get_encoder(char_arr), get_decoder(char_arr)
 
-    train_data, val_data = get_data(encode(encoder, text[:1000]))
+    train_data, val_data = get_data(encode(encoder, text))
 
     x, y = get_batch(train_data)
 
@@ -96,4 +98,28 @@ def bigram_example():
 
 
 if __name__ == "__main__":
-    bigram_example()
+    # initialization
+    char_arr, size, text = get_input_info(FILE_NAME)
+
+    encoder, decoder = get_encoder(char_arr), get_decoder(char_arr)
+
+    train_data, val_data = get_data(encode(encoder, text[:10000]))
+
+    x, y = get_batch(train_data)
+
+    model = GPTLanguageModel(size)
+    optimizer = torch.optim.AdamW(model.parameters(), lr=LEARNING_RATE)
+
+    for steps in range(10000):
+        x, y = get_batch(train_data)
+
+        logits, loss = model(x, y)
+        optimizer.zero_grad(set_to_none=True)
+        loss.backward()
+        optimizer.step()
+
+        if steps % 500 == 0:
+            print(f"Step: {steps}, Loss: {loss.item():.4f}")
+
+    print(decode(decoder, model.generate(idx=torch.zeros((1, 1), dtype=torch.long),
+                                         max_new_tokens=100)[0].tolist()))

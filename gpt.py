@@ -2,11 +2,12 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as f
 from torch import Tensor
-from torch.nn.functional import dropout
+
 
 N_EMBD = 32
 BLOCK_SIZE = 8
 DEVICE = 'cuda' if torch.cuda.is_available() else 'cpu'
+DROPOUT = 0.2
 
 
 class Head(nn.Module):
@@ -18,7 +19,7 @@ class Head(nn.Module):
         self.value = nn.Linear(N_EMBD, head_size, bias=False)
         self.register_buffer('tril', torch.tril(torch.ones(BLOCK_SIZE, BLOCK_SIZE)))
 
-        self.dropout = nn.Dropout(dropout)
+        self.dropout = nn.Dropout(DROPOUT)
 
     def forward(self, x: Tensor):
         b, t, c = x.shape
@@ -35,6 +36,17 @@ class Head(nn.Module):
         out = wei @ v
         return out
 
+
+class MultiHeadAttention(nn.Module):
+
+    def __init__(self, num_heads: int, head_size: int) -> None:
+        super().__init__()
+        self.heads = nn.ModuleList([Head(head_size) for _ in range(num_heads)])
+
+    def forward(self, x: Tensor):
+        return torch.cat([head(x) for head in self.heads], dim=-1)
+
+
 class GPTLanguageModel(nn.Module):
 
     def __init__(self, vocab_size: int) -> None:
@@ -42,7 +54,7 @@ class GPTLanguageModel(nn.Module):
         self.token_embedding_table = nn.Embedding(vocab_size, N_EMBD)
         self.position_embedding_table = nn.Embedding(BLOCK_SIZE, N_EMBD)
         self.lm_head = nn.Linear(N_EMBD, vocab_size)
-        self.sa_head = Head(N_EMBD)
+        self.sa_heads = MultiHeadAttention(4, N_EMBD // 4)
 
     def forward(self, idx: Tensor, targets: Tensor=None):
         b, t = idx.shape
@@ -50,7 +62,7 @@ class GPTLanguageModel(nn.Module):
         tok_emb = self.token_embedding_table(idx)
         pos_emb = self.position_embedding_table(torch.arange(t, device=DEVICE))
         x = tok_emb + pos_emb
-        x = self.sa_head(x)
+        x = self.sa_heads(x)
         logits = self.lm_head(x)
 
         if targets is None:
@@ -69,6 +81,7 @@ class GPTLanguageModel(nn.Module):
 
     def generate(self, idx: Tensor, max_new_tokens: int) -> Tensor:
         for _ in range(max_new_tokens):
+            idx = idx[:, -BLOCK_SIZE:]
             logits, loss = self(idx) # calling forward function on idx
             # taking every last character
             # we want to see what comes next after whole sequence
