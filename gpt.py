@@ -47,6 +47,29 @@ class MultiHeadAttention(nn.Module):
         return torch.cat([head(x) for head in self.heads], dim=-1)
 
 
+class FeedForward(nn.Module):
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.net = nn.Sequential(nn.Linear(N_EMBD, N_EMBD), nn.ReLU())
+
+    def forward(self, x: Tensor):
+        return self.net(x)
+
+
+class Block(nn.Module):
+
+    def __init__(self, n_head) -> None:
+        super().__init__()
+        head_size = N_EMBD // n_head
+        self.sa = MultiHeadAttention(n_head, head_size)
+        self.ffwd = FeedForward()
+
+    def forward(self, x: Tensor):
+        x = self.sa(x)
+        x = self.ffwd(x)
+        return x
+
 class GPTLanguageModel(nn.Module):
 
     def __init__(self, vocab_size: int) -> None:
@@ -54,7 +77,9 @@ class GPTLanguageModel(nn.Module):
         self.token_embedding_table = nn.Embedding(vocab_size, N_EMBD)
         self.position_embedding_table = nn.Embedding(BLOCK_SIZE, N_EMBD)
         self.lm_head = nn.Linear(N_EMBD, vocab_size)
-        self.sa_heads = MultiHeadAttention(4, N_EMBD // 4)
+        self.blocks = nn.Sequential(
+            Block(4), Block(4), Block(4)
+        )
 
     def forward(self, idx: Tensor, targets: Tensor=None):
         b, t = idx.shape
@@ -62,7 +87,7 @@ class GPTLanguageModel(nn.Module):
         tok_emb = self.token_embedding_table(idx)
         pos_emb = self.position_embedding_table(torch.arange(t, device=DEVICE))
         x = tok_emb + pos_emb
-        x = self.sa_heads(x)
+        x = self.blocks(x)
         logits = self.lm_head(x)
 
         if targets is None:

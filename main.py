@@ -125,7 +125,7 @@ if __name__ == "__main__":
 
     encoder, decoder = get_encoder(char_arr), get_decoder(char_arr)
 
-    train_data, val_data = get_data(encode(encoder, text))
+    train_data, val_data = get_data(encode(encoder, text[:2000]))
 
     x, y = get_batch(train_data)
 
