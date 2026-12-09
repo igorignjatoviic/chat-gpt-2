@@ -68,8 +68,8 @@ def estimate_loss():
         losses = torch.zeros(EVAL_ITERS)
 
         for k in range(EVAL_ITERS):
-            X, Y = get_batch(data)
-            logits, loss = model(X, Y)
+            x, y = get_batch(data)
+            logits, loss = model(x, y)
             losses[k] = loss.item()
 
         out[split] = losses.mean().item()
@@ -90,7 +90,7 @@ def bigram_example():
 
     # Bigram Language Model neural network
     model = BigramLanguageModel(size)
-    logits, loss = model(x, y)
+    _, _ = model(x, y)
 
     # we are expecting loss to be around -ln(1/size)
     # in out case target loss will be around 4.174
@@ -133,11 +133,11 @@ if __name__ == "__main__":
     model = GPTLanguageModel(size)
     optimizer = torch.optim.AdamW(model.parameters(), lr=LEARNING_RATE)
 
-    for iter in range(MAX_ITERS):
+    for step in range(MAX_ITERS):
 
-        if iter % EVAL_INTERVAL == 0 or iter == MAX_ITERS - 1:
+        if step % EVAL_INTERVAL == 0 or step == MAX_ITERS - 1:
             losses = estimate_loss()
-            print(f"step {iter}: train loss {losses['train']:.4f}, val loss {losses['val']:.4f}")
+            print(f"step {step}: train loss {losses['train']:.4f}, val loss {losses['val']:.4f}")
 
         x, y = get_batch(train_data)
 
