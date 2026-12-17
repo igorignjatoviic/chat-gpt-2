@@ -42,16 +42,22 @@ class MultiHeadAttention(nn.Module):
     def __init__(self, num_heads: int, head_size: int) -> None:
         super().__init__()
         self.heads = nn.ModuleList([Head(head_size) for _ in range(num_heads)])
+        self.proj = nn.Linear(N_EMBD, N_EMBD)
 
     def forward(self, x: Tensor):
-        return torch.cat([head(x) for head in self.heads], dim=-1)
-
+        out = torch.cat([h(x) for h in self.heads], dim=-1)
+        out = self.proj(out)
+        return out
 
 class FeedForward(nn.Module):
 
     def __init__(self) -> None:
         super().__init__()
-        self.net = nn.Sequential(nn.Linear(N_EMBD, N_EMBD), nn.ReLU())
+        self.net = nn.Sequential(
+            nn.Linear(N_EMBD, 4 * N_EMBD),
+            nn.ReLU(),
+            nn.Linear(4 * N_EMBD, N_EMBD)
+        )
 
     def forward(self, x: Tensor):
         return self.net(x)
@@ -66,8 +72,8 @@ class Block(nn.Module):
         self.ffwd = FeedForward()
 
     def forward(self, x: Tensor):
-        x = self.sa(x)
-        x = self.ffwd(x)
+        x = x + self.sa(x)
+        x = x + self.ffwd(x)
         return x
 
 class GPTLanguageModel(nn.Module):

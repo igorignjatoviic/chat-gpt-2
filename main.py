@@ -125,7 +125,7 @@ if __name__ == "__main__":
 
     encoder, decoder = get_encoder(char_arr), get_decoder(char_arr)
 
-    train_data, val_data = get_data(encode(encoder, text[:2000]))
+    train_data, val_data = get_data(encode(encoder, text[:1000]))
 
     x, y = get_batch(train_data)
 
@@ -147,4 +147,4 @@ if __name__ == "__main__":
         optimizer.step()
 
     print(decode(decoder, model.generate(idx=torch.zeros((1, 1), dtype=torch.long,
-                                            device=DEVICE),max_new_tokens=500)[0].tolist()))
+                                            device=DEVICE),max_new_tokens=100)[0].tolist()))
