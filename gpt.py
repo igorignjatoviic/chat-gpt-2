@@ -70,10 +70,12 @@ class Block(nn.Module):
         head_size = N_EMBD // n_head
         self.sa = MultiHeadAttention(n_head, head_size)
         self.ffwd = FeedForward()
+        self.ln1 = nn.LayerNorm(N_EMBD)
+        self.ln2 = nn.LayerNorm(N_EMBD)
 
     def forward(self, x: Tensor):
-        x = x + self.sa(x)
-        x = x + self.ffwd(x)
+        x = x + self.sa(self.ln1(x))
+        x = x + self.ffwd(self.ln2(x))
         return x
 
 class GPTLanguageModel(nn.Module):
@@ -113,7 +115,7 @@ class GPTLanguageModel(nn.Module):
     def generate(self, idx: Tensor, max_new_tokens: int) -> Tensor:
         for _ in range(max_new_tokens):
             idx_cond = idx[:, -BLOCK_SIZE:]
-            logits, loss = self(idx_cond) # calling forward function on idx
+            logits, _ = self(idx_cond) # calling forward function on idx
             # taking every last character
             # we want to see what comes next after whole sequence
             logits = logits[:, -1, :]
